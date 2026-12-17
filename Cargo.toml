@@ -1,0 +1,15 @@
+[package]
+name = "store-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Throwaway spike. Compares three stores on the operations an application data
+# layer does most. Not product code.
+
+[dependencies]
+polars = { version = "0.55", default-features = false, features = ["lazy", "parquet", "fmt"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+[profile.release]
+debug = false
