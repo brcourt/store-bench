@@ -5,7 +5,7 @@ This repository holds two benchmarks that compare SQLite with Parquet and Polars
 | Benchmark | File | What it says |
 |---|---|---|
 | Python script | `py-polars-example.py` | Parquet is 50 to 65 times faster than SQLite. |
-| Rust benchmark | `src/main.rs` | Parquet as the only store is 400 to 1,000 times slower than SQLite on most operations, and 46 times faster on one. |
+| Rust benchmark | `src/main.rs` | Parquet as the only store is 400 to 1,000 times slower than SQLite on single-row work. State in memory with a commit log, with Parquet behind it, is as fast as SQLite or faster on all operations but one. |
 
 Both results are correct. The two benchmarks measure different work. The
 Python script measures bulk work: write a full table, read a full table. The
@@ -192,6 +192,44 @@ from Parquet and 392 ms from SQLite. Parquet files are also much smaller.
 
 One caution on that number: Polars used all processor cores, and SQLite used
 one.
+
+## SQLite against memory with a commit log
+
+Most of this file compares SQLite with Parquet as the only store, because
+that is the design the Python script suggests. The `mem+log` store is the
+stronger Parquet design, and its comparison with SQLite is different.
+
+| Operation | sqlite | mem+log | Result |
+|---|---:|---:|---|
+| Look up one row by key | 2.0 µs | 42 ns | mem+log 48 times faster |
+| Look up one row while a writer runs | 1.0 µs | 42 ns | mem+log 24 times faster |
+| Board list: first 50 ready rows | 12.8 µs | 17.0 µs | sqlite 1.3 times faster |
+| Append one event, durable | 3.1 ms | 4.0 ms | equal: the disk flush is the cost |
+| Update one row and its event, durable | 4.0 ms | 4.6 ms | equal: the disk flush is the cost |
+| Append one event, relaxed | 7.0 µs | 2.1 µs | mem+log 3 times faster |
+| Update one row and its event, relaxed | 20 µs | 2.2 µs | mem+log 9 times faster |
+| Group 1,000,000 events by kind | 392 ms | 7.3 ms | mem+log 53 times faster |
+
+On speed, `mem+log` is equal to SQLite or faster on each operation except the
+board list, and an ordered index in memory would change that one too.
+
+The benchmark does not show the cost of that speed, because the `mem+log`
+store here is not complete. It has no part that SQLite gives for free:
+
+- **Recovery.** It does not replay the log after a crash or load its state at
+  start. Start time grows with the data.
+- **Flush and compaction.** New events stay in memory. The analysis query
+  does not see them until a flush writes them to a Parquet segment.
+- **Memory.** All state is in memory, issue bodies included.
+- **More than one process.** Only one process can own the state. Two
+  processes can open one SQLite file.
+- **Queries.** Each query here is written by hand. SQLite gives indexes, SQL
+  for a query nobody planned, text search and triggers.
+- **Proof of correctness.** A store that an application trusts with its data
+  needs crash tests. SQLite has them.
+
+So the question between these two is not which is faster. It is whether the
+speed is worth a store that the project must write and maintain.
 
 ## What this means for a data layer
 
