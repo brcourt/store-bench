@@ -231,6 +231,99 @@ store here is not complete. It has no part that SQLite gives for free:
 So the question between these two is not which is faster. It is whether the
 speed is worth a store that the project must write and maintain.
 
+## The hybrid ladder
+
+A third benchmark came later, from a screenshot of a script that is not
+available. It answers one aggregate query ten ways, from "parse a CSV file" to
+"return the stored result", and gives each way a speedup against the CSV row.
+It has no SQLite in it.
+
+| File | What it is |
+|---|---|
+| `hybrid_replica.py` | A plain Python copy of the script, made from the screenshot's output |
+| `src/bin/hybrid/` | The same ladder in Rust, on the screenshot's data and on our events. `fast.rs` holds the layouts and loops, `pq.rs` the Parquet reader, `sqlite.rs` the SQLite rows |
+| `results-hybrid-naive.md` | Screenshot, Python and Rust side by side, before any optimization |
+| `results-hybrid.md` | The full output of the last Rust run |
+
+The screenshot is real. The Python copy gives the same order and almost the
+same ratios (Parquet 2.78x against 2.77x, stored state plus summary 44x
+against 35x), and the same byte counts.
+
+The second step took the screenshot's speedups as a goal for our events.
+Median time for the query "tokens, cost and count for each kind, since a
+time", over 1,010,000 events. Speedup is against CSV + SQL on our events,
+35.8 ms. "Best" is on all cores where a row has both forms.
+
+| Rung | Screenshot | Our events, plain Polars | Our events, best | How |
+|---|---:|---:|---:|---|
+| 02 Parquet | 2.77x | 3.37x | 87x | Rows by partition and kind, no compression, own reader in place of Polars |
+| 03 Arrow IPC or a column file | 3.07x | 1.45x | 81x | One file of raw columns, mapped in the call |
+| 04 RAM + SQL | 9.81x | 6.49x | 538x | SQL text parsed in the call, answered from the clustered arrays |
+| 05 RAM, no SQL | 10.91x | 6.50x | 741x | Rows in order of kind inside each partition, then plain sums |
+| 06 File + new rows in RAM | 2.88x | 3.24x | 130x | Mapped clustered file + loop over the new rows |
+| 07 Partition pruning | 3.89x | 3.18x | 126x | Mapped clustered file: 4 of 13 partitions are never read |
+| 08 Stored state + new rows | 9.73x | 46x | 4,879x | 384-byte state + loop over 10,000 rows: 7.3 µs |
+| 09 Stored state + stored summary | 34.73x | 103x | 613,695x | Add two 384-byte states: 58 ns |
+| 10 Stored result | 33,452x | 367,245x | 2,325,084x | Copy 12 lines: 15 ns |
+
+Each rung passes the screenshot by a large factor. Three notes on the table:
+
+- Rungs 03, 06 and 07 open and map the file inside the timed call. That costs
+  about 200 µs. A store keeps its files mapped, and then rung 07 is 782x
+  (46 µs), the same as the arrays in RAM.
+- Polars alone, with typed columns, gets 13.6x on Parquet and 22x in RAM. Its
+  SQL layer gets 9.4x: it adds null checks to each sum that cost 2 ms. The
+  rest of each factor comes from code in `src/bin/hybrid/fast.rs` and `pq.rs`.
+- The SQL front end of rung 04 knows one query shape. It gives any other
+  query back, and a full store would send that one to a general engine.
+
+SQLite on the same query and the same scale:
+
+| SQLite design | Median | Speedup against CSV |
+|---|---:|---:|
+| Table as today, scan | 231 ms | 0.15x |
+| Covering index on (kind, ts, tokens, cost) | 51.1 ms | 0.70x |
+| Summary table for each partition and kind, kept by a trigger | 30 µs | 1,199x |
+| Stored result table | 2.4 µs | 14,985x |
+
+What the numbers mean:
+
+- **The big factors come from what is stored, not from the file format.** A
+  stored state makes the query independent of the history. SQLite gets the
+  same kind of gain from a summary table: 231 ms to 30 µs.
+- **For a scan, the layout matters more than the engine.** The same events as
+  strings in Polars take 5.6 ms. As typed columns in Polars, 1.6 ms. As
+  arrays with a hand-made loop, 0.52 ms on one core. With the rows of each
+  kind together, 0.11 ms on one core and 0.05 ms on all.
+- **Parquet is not slow. The engine call is.** Polars needs 2.6 ms for the
+  typed Parquet file. A reader that prunes row groups from the footer and
+  decodes three columns needs 0.41 ms for the same answer.
+- **Small inputs show the fixed cost of Polars.** Plain Polars needs 0.79 ms
+  to fold 10,000 new events into a state. A loop needs 9.5 µs, which is
+  1,000 million events for each second.
+- **The top speedups are not query speed.** Rung 10 is the time to copy an
+  answer made before. To keep that answer right costs a write on each event:
+  about 1 ns in memory, and about 1.1 µs more for each insert in SQLite with
+  the trigger (19.5 ms against 8.4 ms for 10,000 inserts).
+- **A scan in SQLite stays slow.** The best index gives 51 ms, 450 times the
+  clustered scan on one core. SQLite reads rows one at a time through its B-tree.
+
+Limits: the stored state answers one query shape. The clustered layout gives
+up time order inside a partition. The fast rows have no durability, no
+concurrent writer and no recovery, as the `mem+log` store above. All of it is
+one Mac and synthetic data.
+
+To run:
+
+```sh
+RUSTC_BOOTSTRAP=1 cargo build --release --bin hybrid
+./target/release/hybrid > results-hybrid.md
+.venv/bin/python hybrid_replica.py
+```
+
+`RUSTC_BOOTSTRAP=1` lets a stable compiler build the `simd` feature of
+Polars. Without that feature the CSV row is 3 times slower than Python's.
+
 ## What this means for a data layer
 
 - **Parquet as the only store** does not fit an application that reads and

@@ -3,13 +3,27 @@ name = "store-bench"
 version = "0.0.0"
 edition = "2021"
 publish = false
+default-run = "store-bench"
 
 # Throwaway spike. Compares three stores on the operations an application data
 # layer does most. Not product code.
 
 [dependencies]
-polars = { version = "0.55", default-features = false, features = ["lazy", "parquet", "fmt"] }
+polars = { version = "0.55", default-features = false, features = [
+    "lazy", "parquet", "csv", "ipc", "sql", "fmt", "dtype-u8", "dtype-u16", "performant", "simd",
+] }
+memmap2 = "0.9"
+mimalloc = { version = "0.1", default-features = false }
+rayon = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
+
+sqlparser = "0.62"
+parquet = { version = "60.2.0", default-features = false, features = ["arrow"] }
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
+bytes = "1.12.2"
 
 [profile.release]
 debug = false
+lto = "thin"
+codegen-units = 1
