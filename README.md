@@ -7,6 +7,9 @@ This repository holds two benchmarks that compare SQLite with Parquet and Polars
 | Python script | `py-polars-example.py` | Parquet is 50 to 65 times faster than SQLite. |
 | Rust benchmark | `src/main.rs` | Parquet as the only store is 400 to 1,000 times slower than SQLite on single-row work. State in memory with a commit log, with Parquet behind it, is as fast as SQLite or faster on all operations but one. |
 
+A third benchmark, the hybrid ladder, came later and has its own section
+below. The recommendation for a data layer is near the end of this file.
+
 Both results are correct. The two benchmarks measure different work. The
 Python script measures bulk work: write a full table, read a full table. The
 Rust benchmark measures the work an application store does all day: find one
@@ -335,20 +338,115 @@ Polars. Without that feature the CSV row is 3 times slower than Python's.
 
 ## What this means for a data layer
 
-- **Parquet as the only store** does not fit an application that reads and
-  writes single rows. Each such operation costs a scan or a full file.
-- **State in memory with a commit log**, with Parquet for snapshots and
-  history, is fast. It is 48 times faster than SQLite for a lookup and 9 times
-  faster for a relaxed update. But SQLite already does these in 2 µs and
-  20 µs, and a durable write takes about 4 ms in both. This design also means
-  that the project writes and maintains its own database.
-- **SQLite for state, Parquet for events and analysis** keeps the fast
-  single-row path and gets the large gain on analysis, which is where the gain
-  is.
+The question behind this repository: should an application keep its data in
+Parquet and Arrow in place of SQLite?
+
+### The application
+
+The answer depends on the application, so these are the facts used here. They
+come from a read of its code and its design documents, not from a
+measurement of its queries.
+
+| Fact | Value |
+|---|---|
+| Processes that open the data | One. A long-running process owns it, and each other program goes through the API of that process |
+| Writers | One thread. Each change to a row and the event that records it are one unit |
+| Data model | About 130 tables. Most rows change in place; the event log and some history tables only grow |
+| Changes to the model | 141 schema versions so far, and more to come |
+| Size | About 200 MB and 280,000 events in the copy at hand |
+| Rules on the data | Unique keys, links between tables, allowed values, tables that refuse a change |
+| Conditional writes | A lease goes to one caller only. A status changes only from an expected status |
+| Queries | Lookup by key, ordered lists, text search, walks of a dependency graph, time windows over events |
+| Its own rule for reads | A first read must not scan or fold the event log |
+| Slowest reads on record | 0.17 to 0.32 s, and reads of the full data that held up writes for seconds |
+| Planned | A copy of the data in a server SQL database, kept in sync |
+
+### What the three benchmarks say
+
+- **Parquet as the only store does not fit.** To find one row is 400 times
+  slower than SQLite, a relaxed update is 1,100 times slower, and a file
+  replaced under a reader broke the reader. The hybrid ladder does not change
+  this.
+- **For a scan, Parquet and Arrow win by a large factor.** The best SQLite
+  scan of 700,000 events is 52 ms. Parquet with its own reader is 0.48 ms.
+  Arrays in memory are 0.06 to 0.12 ms.
+- **That factor needs code for each query.** Plain Polars on the events as
+  stored today is 3 to 6 times faster than CSV, not hundreds. The rest came
+  from a layout, a reader and a SQL front end made for one query shape.
+- **The largest factors do not come from a file format.** A stored state
+  makes the query independent of the history. SQLite gets the same kind of
+  gain from a summary table that a trigger keeps current: 269 ms to 31 µs.
+- **State in memory with a commit log is faster than SQLite on each
+  operation but one.** A lookup is 48 times faster and a relaxed update 9
+  times. A durable write is equal, because the disk flush is the cost.
+
+### Two designs that can work
+
+Parquet as the only store is out. Two designs are left.
+
+| | SQLite as the record | State in memory, commit log, Parquet snapshots |
+|---|---|---|
+| Lookup by key | 2 µs | 42 ns |
+| Update, relaxed | 20 µs | 2.2 µs |
+| Update, durable | 4 ms | 4.6 ms |
+| Aggregate over 1,000,000 events | 52 ms with the best index; 31 µs from a summary table | 0.06 to 0.5 ms as a scan; under 1 µs from a stored state |
+| Units of change, conditional writes | Given: transactions | Code under the one writer. Simple with one process |
+| Rules on the data | Given: constraints and triggers | Code in the write path |
+| Text search, graph walks, a query nobody planned | Given: SQL and its indexes | Code for each. Polars or DuckDB over the snapshots gives SQL for reads |
+| Crash recovery | Given, and tested for 20 years | The project writes it, tests it and keeps it right |
+| A change to the model | A migration | A new snapshot version and code to read the old one |
+| A copy in a server SQL database | The same statements, almost | A mapping to write and keep |
+| Memory | Pages on demand | All state, all the time |
+
+An earlier form of this file gave the needs of the application as a list of
+SQL features: transactions, constraints, triggers. That argument was
+circular. The application uses those features because it was built on SQL. A
+design made for Parquet and Arrow from the start would give the same
+guarantees in other ways, and with one process and one writer that is not
+hard. The table above is the comparison without that error.
+
+The name of the second design needs care. It is not a Parquet or Arrow data
+layer. A Parquet file cannot change, and an Arrow array is not made for a
+change to one row. The live state would be ordinary structures in memory.
+Parquet would be the format of snapshots and of old events. The design is a
+database that the project writes.
+
+### Recommendation
+
+**Keep SQLite as the record. Use Parquet for old events, and stored state for
+each query that would scan.**
+
+1. **The second design can work for this application.** One process, one
+   writer and 200 MB of data fit it well. This is a change from the first
+   form of this recommendation.
+2. **Its gain is speed that the application does not show a need for.** A
+   durable write costs the same disk flush in both designs. Single-row reads
+   take microseconds in both. The slow reads on record are scans, and a
+   stored state removes a scan in both designs.
+3. **Its cost does not end.** The cost of the change is not counted here. The
+   cost that stays is crash recovery, a torn write, the replay of the log and
+   the match of snapshot and log, each to get right and to keep right, and
+   code for each new query.
+4. **Old events fit Parquet.** The event log only grows and already has a
+   floor below which events can leave the live store. Below that floor, a
+   Parquet file is 9 times smaller and serves analysis without a read of the
+   live data. It can be made again from SQLite at any time.
+5. **A scan gets a stored state, not a faster scan.** A summary table kept
+   in the same unit as the write, or a small state in the memory of the
+   owning process, answers in microseconds and meets the rule that no first
+   read scans the log.
+
+Two results would change the recommendation to the second design:
+
+- a measurement that shows the time of the application in reads from the
+  store, of a kind that a stored state cannot remove;
+- a need for heavy analysis over live data, not over old events.
 
 ## Limits of these numbers
 
 - The Rust data is synthetic. It is not a copy of a real board.
+- The facts about the application come from its code and documents. Its
+  queries were not timed, and its live data was not read.
 - All runs are on one Mac. A durable flush is slow on macOS. On Linux, durable
   writes will be faster for SQLite and for the commit log.
 - The `mem+log` board list is a plain scan and sort. An ordered index would
