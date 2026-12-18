@@ -377,6 +377,109 @@ impl<'a> ClusteredView<'a> {
     }
 }
 
+/// A clustered store with 16-bit numbers, for data where each value fits.
+/// Half the bytes to read. A store would pick the width for each column, or
+/// for each run, when it writes.
+struct Narrow<'a> {
+    wide: &'a Clustered,
+    tokens: Vec<u16>,
+    cost: Vec<u16>,
+}
+
+/// A block of 65,536 values of 16 bits can not overflow a 32-bit sum, so the
+/// inner loop adds 8 values with one instruction.
+fn sum16(v: &[u16]) -> u64 {
+    v.chunks(1 << 16).map(|c| c.iter().map(|&x| x as u32).sum::<u32>() as u64).sum()
+}
+
+impl<'a> Narrow<'a> {
+    /// `None` when a value needs more than 16 bits.
+    fn new(wide: &'a Clustered) -> Option<Narrow<'a>> {
+        let narrow = |v: &[u32]| v.iter().map(|&x| u16::try_from(x).ok()).collect::<Option<Vec<u16>>>();
+        Some(Narrow { wide, tokens: narrow(&wide.tokens)?, cost: narrow(&wide.cost)? })
+    }
+
+    fn bytes(&self) -> usize {
+        self.tokens.len() * 12 + self.wide.runs.len() * 8 + self.wide.starts.len() * 8
+    }
+
+    fn partition(&self, p: usize, cutoff: i64) -> State {
+        let w = self.wide;
+        let mut s = State::ZERO;
+        for k in 0..SLOTS {
+            let (mut from, to) = (w.runs[p * SLOTS + k], w.runs[p * SLOTS + k + 1]);
+            if w.starts[p] < cutoff {
+                from += w.ts[from..to].partition_point(|&t| t < cutoff);
+            }
+            s.add_run(k as u8, sum16(&self.tokens[from..to]), sum16(&self.cost[from..to]), (to - from) as u64);
+        }
+        s
+    }
+
+    fn state(&self, cutoff: i64) -> State {
+        self.wide.view().live(cutoff).fold(State::ZERO, |s, p| s.add(&self.partition(p, cutoff)))
+    }
+
+    fn state_parallel(&self, cutoff: i64) -> State {
+        let live = self.wide.view().live(cutoff);
+        live.into_par_iter().map(|p| self.partition(p, cutoff)).reduce(|| State::ZERO, |a, b| a.add(&b))
+    }
+}
+
+/// Running sums. For each kind: the time of each event, in order, and the sum
+/// of tokens and of cost over all events of that kind before it. The sums of
+/// a time window are then two lookups and a subtraction for each kind. Exact
+/// for any window, and a new event is three appends.
+pub struct Running {
+    ts: [Vec<i64>; SLOTS],
+    tokens: [Vec<u64>; SLOTS],
+    cost: [Vec<u64>; SLOTS],
+}
+
+impl Running {
+    pub fn new() -> Running {
+        Running {
+            ts: std::array::from_fn(|_| Vec::new()),
+            tokens: std::array::from_fn(|_| vec![0]),
+            cost: std::array::from_fn(|_| vec![0]),
+        }
+    }
+
+    /// Events must come in time order.
+    #[inline]
+    pub fn push(&mut self, ts: i64, kind: u8, tokens: u32, cost: u32) {
+        let k = (kind & 15) as usize;
+        self.ts[k].push(ts);
+        let t = *self.tokens[k].last().unwrap() + tokens as u64;
+        self.tokens[k].push(t);
+        let c = *self.cost[k].last().unwrap() + cost as u64;
+        self.cost[k].push(c);
+    }
+
+    pub fn of(c: &Columns) -> Running {
+        let mut r = Running::new();
+        for i in 0..c.ts.len() {
+            r.push(c.ts[i], c.kind[i], c.tokens[i], c.cost[i]);
+        }
+        r
+    }
+
+    fn bytes(&self) -> usize {
+        self.ts.iter().map(|v| v.len() * 24 + 16).sum()
+    }
+
+    /// The state of the events with `from <= ts < to`.
+    pub fn window(&self, from: i64, to: i64) -> State {
+        let mut s = State::ZERO;
+        for k in 0..SLOTS {
+            let a = self.ts[k].partition_point(|&t| t < from);
+            let b = a + self.ts[k][a..].partition_point(|&t| t < to);
+            s.add_run(k as u8, self.tokens[k][b] - self.tokens[k][a], self.cost[k][b] - self.cost[k][a], (b - a) as u64);
+        }
+        s
+    }
+}
+
 fn map_file(path: &Path) -> Mmap {
     unsafe { Mmap::map(&File::open(path).unwrap()).unwrap() }
 }
@@ -496,6 +599,23 @@ pub fn side_sections(history: &[Event], delta: &[Event], ids: &[String]) {
     println!("| Events for each second | {:.0} |", delta.len() as f64 / us * 1e6);
     println!("| State bytes | {} |", std::mem::size_of::<State>());
     println!("| Scan of the history | not needed |");
+
+    let mut running = Running::of(&Columns::new(history));
+    let (lens, t0) = (running.ts.clone().map(|v| v.len()), std::time::Instant::now());
+    let rounds = 100;
+    for _ in 0..rounds {
+        for i in 0..new.kind.len() {
+            running.push(new.ts[i], new.kind[i], new.tokens[i], new.cost[i]);
+        }
+        // Take the new events off again, so that each round does the same work.
+        for k in 0..SLOTS {
+            running.ts[k].truncate(lens[k]);
+            running.tokens[k].truncate(lens[k] + 1);
+            running.cost[k].truncate(lens[k] + 1);
+        }
+    }
+    let us = t0.elapsed().as_nanos() as f64 / 1000.0 / rounds as f64;
+    println!("\nThe same 10,000 events into the running sums (24 bytes for each event): {us:.2} µs.");
 
     // Find an issue by its 36-character key. The value is the position of the issue.
     let frame = df!("id" => ids, "at" => (0..ids.len() as u32).collect::<Vec<_>>()).unwrap();
@@ -677,6 +797,11 @@ pub fn ladder(history: &[Event], delta: &[Event], cutoff: i64, bucket: i64, dir:
     add("05 RAM, clustered by kind + sums, all cores", clustered.bytes(), 1, &|| {
         answer(&clustered.state_parallel(cutoff), order)
     });
+    let narrow = Narrow::new(&clustered).expect("a value needs more than 16 bits");
+    add("05 RAM, clustered, 16-bit numbers + sums, 1 thread", narrow.bytes(), 1, &|| answer(&narrow.state(cutoff), order));
+    add("05 RAM, clustered, 16-bit numbers + sums, all cores", narrow.bytes(), 1, &|| {
+        answer(&narrow.state_parallel(cutoff), order)
+    });
     add("06 Parquet, typed + Polars, and RAM delta + loop", path_size(&old_parquet) + new.bytes(), 1, &|| {
         let lf = LazyFrame::scan_parquet(plref(&old_parquet), Default::default()).unwrap();
         let mut s = new.view().since(cutoff).state();
@@ -723,6 +848,20 @@ pub fn ladder(history: &[Event], delta: &[Event], cutoff: i64, bucket: i64, dir:
     });
     add("09 Stored state of the history + stored state of the delta", 768, 10_000, &|| {
         answer(&old_state.add(&new_state), order)
+    });
+    // Not one stored answer: a structure that answers each window. Check it
+    // against a scan on windows that start and end at no partition edge.
+    let running = Running::of(&full);
+    let mut rng = crate::Rng(9);
+    let (first, last) = (full.ts[0], *full.ts.last().unwrap());
+    for _ in 0..200 {
+        let a = first + rng.below((last - first) as usize) as i64;
+        let b = a + rng.below((last - a) as usize + 1) as i64;
+        let (i, j) = (full.ts.partition_point(|&t| t < a), full.ts.partition_point(|&t| t < b));
+        assert_eq!(running.window(a, b), State::of(&full.kind[i..j], &full.tokens[i..j], &full.cost[i..j]));
+    }
+    add("09 Running sums for each kind: any time window, exact", running.bytes(), 1000, &|| {
+        answer(&running.window(std::hint::black_box(cutoff), i64::MAX), order)
     });
     add("10 Stored result", 384, 100_000, &|| (*stored).clone());
     rows

@@ -252,63 +252,72 @@ against 35x), and the same byte counts.
 The second step took the screenshot's speedups as a goal for our events.
 Median time for the query "tokens, cost and count for each kind, since a
 time", over 1,010,000 events. Speedup is against CSV + SQL on our events,
-35.8 ms. "Best" is on all cores where a row has both forms.
+38.0 ms. "Best" is on all cores where a row has both forms.
 
 | Rung | Screenshot | Our events, plain Polars | Our events, best | How |
 |---|---:|---:|---:|---|
-| 02 Parquet | 2.77x | 3.37x | 87x | Rows by partition and kind, no compression, own reader in place of Polars |
+| 02 Parquet | 2.77x | 3.37x | 79x | Rows by partition and kind, no compression, own reader in place of Polars |
 | 03 Arrow IPC or a column file | 3.07x | 1.45x | 81x | One file of raw columns, mapped in the call |
-| 04 RAM + SQL | 9.81x | 6.49x | 538x | SQL text parsed in the call, answered from the clustered arrays |
-| 05 RAM, no SQL | 10.91x | 6.50x | 741x | Rows in order of kind inside each partition, then plain sums |
-| 06 File + new rows in RAM | 2.88x | 3.24x | 130x | Mapped clustered file + loop over the new rows |
+| 04 RAM + SQL | 9.81x | 6.49x | 405x | SQL text parsed in the call, answered from the clustered arrays |
+| 05 RAM, no SQL | 10.91x | 6.50x | 757x | Rows in order of kind inside each partition, 16-bit numbers, plain sums |
+| 06 File + new rows in RAM | 2.88x | 3.24x | 123x | Mapped clustered file + loop over the new rows |
 | 07 Partition pruning | 3.89x | 3.18x | 126x | Mapped clustered file: 4 of 13 partitions are never read |
-| 08 Stored state + new rows | 9.73x | 46x | 4,879x | 384-byte state + loop over 10,000 rows: 7.3 µs |
-| 09 Stored state + stored summary | 34.73x | 103x | 613,695x | Add two 384-byte states: 58 ns |
-| 10 Stored result | 33,452x | 367,245x | 2,325,084x | Copy 12 lines: 15 ns |
+| 08 Stored state + new rows | 9.73x | 46x | 5,130x | 384-byte state + loop over 10,000 rows: 7.4 µs |
+| 09 Stored state + stored summary | 34.73x | 103x | 582,302x | Add two 384-byte states: 65 ns |
+| 09, for any time window | no such row | no such row | 54,877x | Running sums for each kind: 0.69 µs |
+| 10 Stored result | 33,452x | 367,245x | 2,485,877x | Copy 12 lines: 15 ns |
 
-Each rung passes the screenshot by a large factor. Three notes on the table:
+Each rung passes the screenshot by a large factor. Notes on the table:
 
 - Rungs 03, 06 and 07 open and map the file inside the timed call. That costs
-  about 200 µs. A store keeps its files mapped, and then rung 07 is 782x
-  (46 µs), the same as the arrays in RAM.
-- Polars alone, with typed columns, gets 13.6x on Parquet and 22x in RAM. Its
-  SQL layer gets 9.4x: it adds null checks to each sum that cost 2 ms. The
+  about 200 µs. A store keeps its files mapped, and then rung 07 is 730x
+  (52 µs), the same as the arrays in RAM.
+- Polars alone, with typed columns, gets 13x on Parquet and 21x in RAM. Its
+  SQL layer gets 9.1x: it adds null checks to each sum that cost 2 ms. The
   rest of each factor comes from code in `src/bin/hybrid/fast.rs` and `pq.rs`.
 - The SQL front end of rung 04 knows one query shape. It gives any other
   query back, and a full store would send that one to a general engine.
+- The 16-bit numbers of rung 05 halve the bytes to read: 59 µs on one core
+  against 122 µs with 32-bit numbers. They fit this data (tokens below
+  20,000, cost below 50,000). A store must pick the width when it writes.
+- The rows on all cores change by 30% from run to run, because most of the
+  time is the wake-up of the threads. The rows on one thread change by 5%.
+- The running sums hold 24 bytes for each event and answer each window with
+  two lookups for each kind. To add 10,000 events to them takes 33 µs.
 
 SQLite on the same query and the same scale:
 
 | SQLite design | Median | Speedup against CSV |
 |---|---:|---:|
-| Table as today, scan | 231 ms | 0.15x |
-| Covering index on (kind, ts, tokens, cost) | 51.1 ms | 0.70x |
-| Summary table for each partition and kind, kept by a trigger | 30 µs | 1,199x |
-| Stored result table | 2.4 µs | 14,985x |
+| Table as today, scan | 269 ms | 0.14x |
+| Covering index on (kind, ts, tokens, cost) | 52.3 ms | 0.73x |
+| Summary table for each partition and kind, kept by a trigger | 31 µs | 1,238x |
+| Stored result table | 2.4 µs | 15,688x |
 
 What the numbers mean:
 
 - **The big factors come from what is stored, not from the file format.** A
   stored state makes the query independent of the history. SQLite gets the
-  same kind of gain from a summary table: 231 ms to 30 µs.
+  same kind of gain from a summary table: 269 ms to 31 µs.
 - **For a scan, the layout matters more than the engine.** The same events as
-  strings in Polars take 5.6 ms. As typed columns in Polars, 1.6 ms. As
+  strings in Polars take 5.6 ms. As typed columns in Polars, 1.8 ms. As
   arrays with a hand-made loop, 0.52 ms on one core. With the rows of each
-  kind together, 0.11 ms on one core and 0.05 ms on all.
-- **Parquet is not slow. The engine call is.** Polars needs 2.6 ms for the
+  kind together, 0.12 ms on one core, and 0.06 ms with 16-bit numbers.
+- **Parquet is not slow. The engine call is.** Polars needs 2.9 ms for the
   typed Parquet file. A reader that prunes row groups from the footer and
-  decodes three columns needs 0.41 ms for the same answer.
+  decodes three columns needs 0.48 ms for the same answer.
 - **Small inputs show the fixed cost of Polars.** Plain Polars needs 0.79 ms
   to fold 10,000 new events into a state. A loop needs 9.5 µs, which is
   1,000 million events for each second.
 - **The top speedups are not query speed.** Rung 10 is the time to copy an
   answer made before. To keep that answer right costs a write on each event:
-  about 1 ns in memory, and about 1.1 µs more for each insert in SQLite with
-  the trigger (19.5 ms against 8.4 ms for 10,000 inserts).
-- **A scan in SQLite stays slow.** The best index gives 51 ms, 450 times the
+  about 1 ns in memory, and about 1.2 µs more for each insert in SQLite with
+  the trigger (20.5 ms against 8.6 ms for 10,000 inserts).
+- **A scan in SQLite stays slow.** The best index gives 52 ms, 430 times the
   clustered scan on one core. SQLite reads rows one at a time through its B-tree.
 
-Limits: the stored state answers one query shape. The clustered layout gives
+Limits: the stored state answers one query shape and one cutoff; the running
+sums answer one query shape for any window. The clustered layout gives
 up time order inside a partition. The fast rows have no durability, no
 concurrent writer and no recovery, as the `mem+log` store above. All of it is
 one Mac and synthetic data.

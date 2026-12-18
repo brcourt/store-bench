@@ -6,24 +6,24 @@
 
 | Architecture | Median µs | P95 µs | MiB | Speedup |
 |---|---:|---:|---:|---:|
-| 01 CSV + SQL | 13606.959 | 15345.625 | 18.194009 | 1.00x |
-| 02 Parquet + SQL | 4993.729 | 5316.125 | 2.243208 | 2.72x |
-| 03 Arrow IPC + SQL | 6123.604 | 6420.292 | 1.555299 | 2.22x |
-| 04 RAM + SQL | 2037.333 | 2160.208 | 23.117065 | 6.68x |
-| 05 RAM + native expressions | 1349.562 | 1514.584 | 23.117065 | 10.08x |
-| 06 Parquet + hot RAM delta | 5047.917 | 5285.083 | 2.448419 | 2.70x |
-| 07 Partition pruning + Parquet | 5662.479 | 6350.083 | 2.643081 | 2.40x |
-| 08 Precomputed history + delta | 806.062 | 970.208 | 0.229034 | 16.88x |
-| 09 Precomputed history + summary | 168.188 | 253.625 | 0.000305 | 80.90x |
-| 10 Materialized result | 0.072 | 0.074 | 0.000153 | 188438.54x |
+| 01 CSV + SQL | 13894.709 | 16278.667 | 18.194009 | 1.00x |
+| 02 Parquet + SQL | 4940.958 | 5266.667 | 2.243208 | 2.81x |
+| 03 Arrow IPC + SQL | 6176.458 | 6711.416 | 1.555299 | 2.25x |
+| 04 RAM + SQL | 2158.167 | 2479.792 | 23.117065 | 6.44x |
+| 05 RAM + native expressions | 1401.208 | 1535.792 | 23.117065 | 9.92x |
+| 06 Parquet + hot RAM delta | 5032.396 | 5285.708 | 2.448419 | 2.76x |
+| 07 Partition pruning + Parquet | 5543.354 | 6313.833 | 2.643081 | 2.51x |
+| 08 Precomputed history + delta | 810.417 | 951.708 | 0.229034 | 17.15x |
+| 09 Precomputed history + summary | 162.208 | 236.250 | 0.000305 | 85.66x |
+| 10 Materialized result | 0.073 | 0.076 | 0.000153 | 189688.85x |
 
 Incremental state update, replica:
 
 | | |
 |---|---:|
 | New events | 10000 |
-| Update latency | 855.19 µs |
-| Events for each second | 11693342 |
+| Update latency | 780.73 µs |
+| Events for each second | 12808542 |
 | State bytes | 160 |
 | Scan of the history | not needed |
 
@@ -31,32 +31,32 @@ Point lookup, replica:
 
 | Method | Median ns | Speedup |
 |---|---:|---:|
-| DataFrame filter | 160783 | 1.00x |
-| Sorted binary search | 29.0 | 5552.30x |
-| Direct offset lookup | 3.6 | 44873.95x |
+| DataFrame filter | 161866 | 1.00x |
+| Sorted binary search | 28.9 | 5593.65x |
+| Direct offset lookup | 3.6 | 45163.55x |
 
 ### Our events, stored as they are today, Polars
 
 | Architecture | Median µs | P95 µs | MiB | Speedup |
 |---|---:|---:|---:|---:|
-| 01 CSV + SQL | 35819.375 | 39017.917 | 87.095890 | 1.00x |
-| 02 Parquet + SQL | 10817.229 | 12296.125 | 10.141808 | 3.31x |
-| 03 Arrow IPC + SQL | 25261.646 | 26412.292 | 18.341401 | 1.42x |
-| 04 RAM + SQL | 5828.146 | 6717.208 | 82.066249 | 6.15x |
-| 05 RAM + native expressions | 5462.749 | 6922.417 | 82.066249 | 6.56x |
-| 06 Parquet + hot RAM delta | 10709.354 | 12045.708 | 10.848641 | 3.34x |
-| 07 Partition pruning + Parquet | 11263.916 | 12267.208 | 11.443098 | 3.18x |
-| 08 Precomputed history + delta | 775.604 | 941.666 | 0.812563 | 46.18x |
-| 09 Precomputed history + summary | 329.542 | 463.583 | 0.000843 | 108.69x |
-| 10 Materialized result | 0.099 | 0.102 | 0.000422 | 361963.60x |
+| 01 CSV + SQL | 38001.291 | 39985.500 | 87.095890 | 1.00x |
+| 02 Parquet + SQL | 10934.396 | 13252.167 | 10.141808 | 3.48x |
+| 03 Arrow IPC + SQL | 25190.438 | 26294.042 | 18.341401 | 1.51x |
+| 04 RAM + SQL | 5605.333 | 6799.750 | 82.066249 | 6.78x |
+| 05 RAM + native expressions | 5498.938 | 6555.083 | 82.066249 | 6.91x |
+| 06 Parquet + hot RAM delta | 10776.896 | 12384.959 | 10.848641 | 3.53x |
+| 07 Partition pruning + Parquet | 11446.916 | 12858.666 | 11.443098 | 3.32x |
+| 08 Precomputed history + delta | 766.167 | 913.750 | 0.812563 | 49.60x |
+| 09 Precomputed history + summary | 295.854 | 557.666 | 0.000843 | 128.45x |
+| 10 Materialized result | 0.102 | 0.102 | 0.000422 | 374396.96x |
 
 Incremental state update, ours-naive:
 
 | | |
 |---|---:|
 | New events | 10000 |
-| Update latency | 728.33 µs |
-| Events for each second | 13729983 |
+| Update latency | 766.48 µs |
+| Events for each second | 13046672 |
 | State bytes | 442 |
 | Scan of the history | not needed |
 
@@ -64,74 +64,79 @@ Point lookup, ours-naive:
 
 | Method | Median ns | Speedup |
 |---|---:|---:|
-| DataFrame filter | 240936 | 1.00x |
-| Sorted binary search | 29.0 | 8320.18x |
-| Direct offset lookup | 3.6 | 67244.13x |
+| DataFrame filter | 245218 | 1.00x |
+| Sorted binary search | 28.9 | 8486.23x |
+| Direct offset lookup | 3.6 | 68439.30x |
 
 ### Our events, in a layout made for the query. Speedup is against the CSV row above
 
 | Architecture | Median µs | P95 µs | MiB | Speedup |
 |---|---:|---:|---:|---:|
-| 02 Parquet, typed, zstd + Polars | 3680.562 | 3849.791 | 9.944275 | 9.73x |
-| 02 Parquet, typed, lz4 + Polars | 3016.583 | 3118.667 | 13.789699 | 11.87x |
-| 02 Parquet, typed, no compression + Polars | 2639.500 | 2800.959 | 16.662045 | 13.57x |
-| 02 Parquet, 4 columns, rows in time order, own reader, 1 thread | 1651.458 | 1671.750 | 15.906084 | 21.69x |
-| 02 Parquet, 4 columns, rows in time order, own reader, all cores | 619.438 | 688.292 | 15.906084 | 57.83x |
-| 02 Parquet, 4 columns, rows by partition and kind, own reader, 1 thread | 760.500 | 806.084 | 15.425564 | 47.10x |
-| 02 Parquet, 4 columns, rows by partition and kind, own reader, all cores | 411.562 | 484.875 | 15.425564 | 87.03x |
-| 03 Arrow IPC, typed, no compression + Polars | 3320.917 | 3451.000 | 22.155263 | 10.79x |
-| 03 Column file, mapped in the call + loop, 1 thread | 731.250 | 748.375 | 22.153862 | 48.98x |
-| 03 Column file, mapped in the call + loop, all cores | 440.542 | 490.834 | 22.153862 | 81.31x |
-| 03 Column file, kept mapped + loop, all cores | 218.791 | 249.167 | 22.153862 | 163.71x |
-| 04 RAM, typed + Polars SQL | 4331.688 | 4671.375 | 22.153854 | 8.27x |
-| 04 RAM, SQL text parsed in the call + clustered sums, 1 thread | 121.708 | 127.250 | 15.413078 | 294.31x |
-| 04 RAM, SQL text parsed in the call + clustered sums, all cores | 66.584 | 118.666 | 15.413078 | 537.96x |
-| 04 RAM, typed, 64-bit numbers + Polars SQL | 3801.604 | 3992.125 | 29.859543 | 9.42x |
-| 05 RAM, typed + Polars native | 1620.771 | 1722.458 | 22.153854 | 22.10x |
-| 05 RAM, arrays + loop, 1 thread | 520.979 | 529.500 | 22.153854 | 68.75x |
-| 05 RAM, arrays + loop, all cores | 213.812 | 240.958 | 22.153854 | 167.53x |
-| 05 RAM, clustered by kind + sums, 1 thread | 113.709 | 116.625 | 15.413078 | 315.01x |
-| 05 RAM, clustered by kind + sums, all cores | 48.334 | 65.333 | 15.413078 | 741.09x |
-| 06 Parquet, typed + Polars, and RAM delta + loop | 2652.375 | 2822.792 | 16.734715 | 13.50x |
-| 06 Parquet, rows by partition and kind, own reader, and RAM delta + loop | 419.209 | 513.750 | 15.491632 | 85.45x |
-| 06 Column file, mapped in the call, and RAM delta + loop | 446.958 | 477.958 | 22.153862 | 80.14x |
-| 06 Clustered file, mapped in the call, and RAM delta + loop | 275.855 | 358.000 | 15.479721 | 129.85x |
-| 07 Clustered file, mapped in the call + sums, 1 thread | 310.021 | 315.500 | 15.413094 | 115.54x |
-| 07 Clustered file, mapped in the call + sums, all cores | 283.917 | 372.958 | 15.413094 | 126.16x |
-| 07 Clustered file, kept mapped + sums, 1 thread | 111.625 | 114.375 | 15.413094 | 320.89x |
-| 07 Clustered file, kept mapped + sums, all cores | 45.791 | 59.750 | 15.413094 | 782.23x |
-| 08 Stored state of the history + loop over the delta | 7.342 | 7.358 | 0.219711 | 4878.78x |
-| 09 Stored state of the history + stored state of the delta | 0.058 | 0.059 | 0.000732 | 613695.39x |
-| 10 Stored result | 0.015 | 0.015 | 0.000366 | 2325084.18x |
+| 02 Parquet, typed, zstd + Polars | 3989.104 | 4299.917 | 9.944275 | 9.53x |
+| 02 Parquet, typed, lz4 + Polars | 3205.021 | 3333.250 | 13.789699 | 11.86x |
+| 02 Parquet, typed, no compression + Polars | 2873.208 | 3041.792 | 16.662045 | 13.23x |
+| 02 Parquet, 4 columns, rows in time order, own reader, 1 thread | 1765.042 | 2053.166 | 15.906084 | 21.53x |
+| 02 Parquet, 4 columns, rows in time order, own reader, all cores | 689.833 | 788.000 | 15.906084 | 55.09x |
+| 02 Parquet, 4 columns, rows by partition and kind, own reader, 1 thread | 817.375 | 867.875 | 15.425564 | 46.49x |
+| 02 Parquet, 4 columns, rows by partition and kind, own reader, all cores | 483.021 | 556.958 | 15.425564 | 78.67x |
+| 03 Arrow IPC, typed, no compression + Polars | 3619.250 | 3988.791 | 22.155263 | 10.50x |
+| 03 Column file, mapped in the call + loop, 1 thread | 795.375 | 856.792 | 22.153862 | 47.78x |
+| 03 Column file, mapped in the call + loop, all cores | 470.896 | 508.625 | 22.153862 | 80.70x |
+| 03 Column file, kept mapped + loop, all cores | 197.021 | 257.292 | 22.153862 | 192.88x |
+| 04 RAM, typed + Polars SQL | 4609.542 | 4952.500 | 22.153854 | 8.24x |
+| 04 RAM, SQL text parsed in the call + clustered sums, 1 thread | 124.313 | 126.209 | 15.413078 | 305.69x |
+| 04 RAM, SQL text parsed in the call + clustered sums, all cores | 93.875 | 140.042 | 15.413078 | 404.81x |
+| 04 RAM, typed, 64-bit numbers + Polars SQL | 4162.938 | 4361.083 | 29.859543 | 9.13x |
+| 05 RAM, typed + Polars native | 1819.959 | 2034.084 | 22.153854 | 20.88x |
+| 05 RAM, arrays + loop, 1 thread | 525.604 | 569.042 | 22.153854 | 72.30x |
+| 05 RAM, arrays + loop, all cores | 158.541 | 178.542 | 22.153854 | 239.69x |
+| 05 RAM, clustered by kind + sums, 1 thread | 122.166 | 125.041 | 15.413078 | 311.06x |
+| 05 RAM, clustered by kind + sums, all cores | 64.271 | 74.500 | 15.413078 | 591.27x |
+| 05 RAM, clustered, 16-bit numbers + sums, 1 thread | 59.125 | 59.458 | 11.560234 | 642.73x |
+| 05 RAM, clustered, 16-bit numbers + sums, all cores | 50.187 | 66.334 | 11.560234 | 757.19x |
+| 06 Parquet, typed + Polars, and RAM delta + loop | 3009.521 | 3252.333 | 16.734715 | 12.63x |
+| 06 Parquet, rows by partition and kind, own reader, and RAM delta + loop | 496.938 | 636.084 | 15.491632 | 76.47x |
+| 06 Column file, mapped in the call, and RAM delta + loop | 478.980 | 543.375 | 22.153862 | 79.34x |
+| 06 Clustered file, mapped in the call, and RAM delta + loop | 308.355 | 352.875 | 15.479721 | 123.24x |
+| 07 Clustered file, mapped in the call + sums, 1 thread | 343.667 | 357.667 | 15.413094 | 110.58x |
+| 07 Clustered file, mapped in the call + sums, all cores | 302.521 | 359.833 | 15.413094 | 125.62x |
+| 07 Clustered file, kept mapped + sums, 1 thread | 117.230 | 126.083 | 15.413094 | 324.16x |
+| 07 Clustered file, kept mapped + sums, all cores | 52.063 | 72.500 | 15.413094 | 729.91x |
+| 08 Stored state of the history + loop over the delta | 7.407 | 7.684 | 0.219711 | 5130.26x |
+| 09 Stored state of the history + stored state of the delta | 0.065 | 0.071 | 0.000732 | 582302.46x |
+| 09 Running sums for each kind: any time window, exact | 0.692 | 0.709 | 23.117310 | 54877.18x |
+| 10 Stored result | 0.015 | 0.016 | 0.000366 | 2485877.04x |
 
 Incremental state update, our events, one `push` for each event:
 
 | | |
 |---|---:|
 | New events | 10000 |
-| Update latency | 9.45 µs |
-| Events for each second | 1057734871 |
+| Update latency | 9.59 µs |
+| Events for each second | 1042662627 |
 | State bytes | 384 |
 | Scan of the history | not needed |
+
+The same 10,000 events into the running sums (24 bytes for each event): 33.41 µs.
 
 Point lookup, one issue of 6000 by its key:
 
 | Method | Median ns | Speedup |
 |---|---:|---:|
-| DataFrame filter | 54642 | 1.00x |
-| Sorted binary search | 146.9 | 372.08x |
-| Hash map | 27.4 | 1992.99x |
-| Direct offset (the event holds the position) | 3.4 | 15991.17x |
+| DataFrame filter | 56700 | 1.00x |
+| Sorted binary search | 147.0 | 385.71x |
+| Hash map | 27.4 | 2072.79x |
+| Direct offset (the event holds the position) | 3.4 | 16593.52x |
 
 ### Our events in SQLite. Speedup is against the same CSV row
 
 | Architecture | Median µs | P95 µs | MiB | Speedup |
 |---|---:|---:|---:|---:|
-| SQLite, table as today, scan | 231382.291 | 236463.917 | 113.269531 | 0.15x |
-| SQLite, table as today, covering index (kind, ts) | 51100.042 | 51948.958 | 147.367188 | 0.70x |
-| SQLite, integer codes, scan | 244957.084 | 257164.584 | 147.367188 | 0.15x |
-| SQLite, integer codes, covering index (kind, ts) | 57541.730 | 58005.083 | 169.785156 | 0.62x |
-| SQLite, summary table kept by a trigger | 29.883 | 30.208 | 169.785156 | 1198.67x |
-| SQLite, stored result table | 2.390 | 2.417 | 169.785156 | 14984.97x |
-| SQLite, insert 10,000 events, summary trigger on (not a query) | 19538.833 | 20267.000 | 0.000000 | 1.83x |
-| SQLite, insert 10,000 events, no trigger (not a query) | 8421.875 | 8488.833 | 0.000000 | 4.25x |
+| SQLite, table as today, scan | 268703.729 | 301406.042 | 113.269531 | 0.14x |
+| SQLite, table as today, covering index (kind, ts) | 52308.062 | 53505.292 | 147.367188 | 0.73x |
+| SQLite, integer codes, scan | 277219.188 | 330932.958 | 147.367188 | 0.14x |
+| SQLite, integer codes, covering index (kind, ts) | 58407.417 | 59410.167 | 169.785156 | 0.65x |
+| SQLite, summary table kept by a trigger | 30.695 | 32.105 | 169.785156 | 1238.02x |
+| SQLite, stored result table | 2.422 | 2.584 | 169.785156 | 15688.02x |
+| SQLite, insert 10,000 events, summary trigger on (not a query) | 20488.583 | 22568.958 | 0.000000 | 1.85x |
+| SQLite, insert 10,000 events, no trigger (not a query) | 8554.416 | 8857.875 | 0.000000 | 4.44x |
